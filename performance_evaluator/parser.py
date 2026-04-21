@@ -83,10 +83,15 @@ class RatingSheetParser:
         Returns:
             匹配的列名，如果没有找到则返回 None
         """
+        # 按关键词长度降序排序，优先匹配更长的关键词（更精确）
+        sorted_keywords = sorted(keywords, key=lambda k: len(k), reverse=True)
+        
         for col in columns:
             col_lower = str(col).lower()
-            for keyword in keywords:
-                if keyword.lower() in col_lower:
+            for keyword in sorted_keywords:
+                keyword_lower = keyword.lower()
+                # 精确匹配或包含匹配
+                if keyword_lower == col_lower or keyword_lower in col_lower:
                     return col
         return None
     
@@ -97,6 +102,43 @@ class RatingSheetParser:
         Args:
             columns: 数据框的列名列表
         """
+        # 为每个维度找到最佳匹配的列
+        for std_name, variants in self.dimension_mapping.items():
+            best_match = self._find_best_match_for_dimension(columns, variants, std_name)
+            if best_match:
+                self.dimension_columns[std_name] = best_match
+    
+    def _find_best_match_for_dimension(
+        self, 
+        columns: List[str], 
+        variants: List[str],
+        dimension_name: str
+    ) -> Optional[str]:
+        """
+        为某个维度找到最佳匹配的列
+        
+        匹配优先级：
+        1. 精确匹配（列名 == 变体）
+        2. 列名包含变体（变体是列名的子字符串）
+        3. 变体包含列名（列名是变体的子字符串）
+        
+        对于相同优先级，优先选择更长的匹配（更精确）
+        
+        Args:
+            columns: 数据框的列名列表
+            variants: 该维度的变体列表
+            dimension_name: 维度名称（用于日志输出）
+        
+        Returns:
+            最佳匹配的列名，如果没有找到则返回 None
+        """
+        exact_matches = []
+        contains_matches = []
+        contained_by_matches = []
+        
+        # 按变体长度降序排序，优先匹配更长的变体
+        sorted_variants = sorted(variants, key=lambda v: len(v), reverse=True)
+        
         for col in columns:
             # 跳过姓名列和部门列
             if col == self.name_column or col == self.department_column:
@@ -105,14 +147,41 @@ class RatingSheetParser:
             col_str = str(col)
             col_lower = col_str.lower()
             
-            # 检查是否是评分维度列（使用用户定义的映射）
-            for std_name, variants in self.dimension_mapping.items():
-                for variant in variants:
-                    if variant.lower() in col_lower:
-                        self.dimension_columns[std_name] = col
-                        break
-                if std_name in self.dimension_columns:
+            for variant in sorted_variants:
+                variant_lower = variant.lower()
+                
+                # 1. 精确匹配
+                if col_lower == variant_lower:
+                    exact_matches.append((col, len(variant)))
                     break
+                
+                # 2. 列名包含变体
+                elif variant_lower in col_lower:
+                    contains_matches.append((col, len(variant)))
+                    break
+                
+                # 3. 变体包含列名（列名是变体的缩写）
+                elif col_lower in variant_lower:
+                    contained_by_matches.append((col, len(col)))
+                    break
+        
+        # 选择最佳匹配
+        if exact_matches:
+            # 精确匹配：选择最长的变体匹配
+            best_match = max(exact_matches, key=lambda x: x[1])
+            return best_match[0]
+        
+        elif contains_matches:
+            # 列名包含变体：选择最长的变体匹配
+            best_match = max(contains_matches, key=lambda x: x[1])
+            return best_match[0]
+        
+        elif contained_by_matches:
+            # 变体包含列名：选择最长的列名匹配
+            best_match = max(contained_by_matches, key=lambda x: x[1])
+            return best_match[0]
+        
+        return None
     
     def _clean_data(self):
         """清理数据，处理缺失值、异常值和脏数据"""
@@ -281,6 +350,7 @@ def parse_all_sheets(directory: str, config: Optional[Config] = None) -> Tuple[L
             })
             
             print(f"成功解析文件: {filename}, 识别到 {len(employees)} 名员工")
+            print(f"   识别的列: {parser.get_identified_columns()}")
             
         except Exception as e:
             print(f"解析文件失败: {filename}, 错误: {str(e)}")

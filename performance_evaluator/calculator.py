@@ -16,6 +16,7 @@ class PerformanceCalculator:
         self.dimensions = config.get_dimensions()
         self.rating_thresholds = config.get_rating_thresholds()
         self.lowest_rating = config.get_lowest_rating()
+        self.rating_order = config.get_rating_order()
         self.missing_score_strategy = config.get_missing_score_strategy()
         self.default_score = config.get_default_score()
         
@@ -39,37 +40,13 @@ class PerformanceCalculator:
         Returns:
             加权总分
         """
-        total_score = 0.0
-        total_weight = 0.0
         missing_dimensions = []
         
-        for dim_name, weight in self.dimensions.items():
-            # 获取该维度的评分
+        # 首先检查哪些维度缺失
+        for dim_name in self.dimensions.keys():
             score = dimension_scores.get(dim_name)
-            
-            # 检查是否缺失分数
             if score is None:
                 missing_dimensions.append(dim_name)
-                # 根据策略处理缺失分数
-                if self.missing_score_strategy == "default":
-                    score = self.default_score
-                elif self.missing_score_strategy == "skip":
-                    # 跳过此维度，不计算权重
-                    continue
-                elif self.missing_score_strategy == "average":
-                    # 暂时设为 None，后续计算平均值
-                    score = None
-                elif self.missing_score_strategy == "ask":
-                    # 记录缺失信息，后续询问用户
-                    score = self.default_score
-                else:
-                    # 默认使用默认分数
-                    score = self.default_score
-            
-            # 如果分数有效，累加加权分数
-            if score is not None:
-                total_score += score * weight
-                total_weight += weight
         
         # 记录缺失分数信息
         if missing_dimensions and employee_name:
@@ -79,11 +56,74 @@ class PerformanceCalculator:
                 '缺失维度': missing_dimensions
             })
         
-        # 如果有权重，返回加权总分；否则返回 0
-        if total_weight > 0:
-            return total_score
+        # 根据策略计算总分
+        if self.missing_score_strategy == "skip":
+            return self._calculate_with_skip_strategy(dimension_scores)
         else:
+            return self._calculate_with_default_strategy(dimension_scores)
+    
+    def _calculate_with_skip_strategy(
+        self, 
+        dimension_scores: Dict[str, Optional[float]]
+    ) -> float:
+        """
+        使用 skip 策略计算加权总分
+        跳过缺失的维度，并将剩余权重重新归一化到 1
+        
+        Args:
+            dimension_scores: 各维度的评分字典
+        
+        Returns:
+            加权总分
+        """
+        total_score = 0.0
+        total_weight = 0.0
+        
+        # 第一遍：计算存在的维度的总权重
+        for dim_name, weight in self.dimensions.items():
+            score = dimension_scores.get(dim_name)
+            if score is not None:
+                total_weight += weight
+        
+        # 如果没有任何有效分数，返回 0
+        if total_weight == 0:
             return 0.0
+        
+        # 第二遍：使用归一化后的权重计算总分
+        for dim_name, weight in self.dimensions.items():
+            score = dimension_scores.get(dim_name)
+            if score is not None:
+                # 归一化权重
+                normalized_weight = weight / total_weight
+                total_score += score * normalized_weight
+        
+        return total_score
+    
+    def _calculate_with_default_strategy(
+        self, 
+        dimension_scores: Dict[str, Optional[float]]
+    ) -> float:
+        """
+        使用默认策略计算加权总分（使用 default_score 填充缺失分数）
+        
+        Args:
+            dimension_scores: 各维度的评分字典
+        
+        Returns:
+            加权总分
+        """
+        total_score = 0.0
+        
+        for dim_name, weight in self.dimensions.items():
+            score = dimension_scores.get(dim_name)
+            
+            # 如果分数缺失，使用默认分数
+            if score is None:
+                score = self.default_score
+            
+            total_score += score * weight
+        
+        return total_score
     
     def determine_rating(self, total_score: float) -> str:
         """
@@ -226,21 +266,7 @@ class PerformanceCalculator:
         Returns:
             评级列表
         """
-        # 按分数从高到低排序
-        sorted_ratings = sorted(
-            self.rating_thresholds.items(),
-            key=lambda x: x[1],
-            reverse=True
-        )
-        
-        # 提取评级名称
-        ratings = [rating for rating, _ in sorted_ratings]
-        
-        # 添加最低评级（如果还没有）
-        if self.lowest_rating not in ratings:
-            ratings.append(self.lowest_rating)
-        
-        return ratings
+        return self.rating_order.copy()
 
 
 def validate_employee_data(employee_data: Dict[str, Any]) -> bool:

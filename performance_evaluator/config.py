@@ -23,7 +23,7 @@ class Config:
         "lowest_rating": "D",
         "matching_threshold": 80,
         "missing_score_strategy": "ask",
-        "default_score": 0,
+        "default_score": None,
         "ignore_file_keywords": [
             "真实数据",
             "验证",
@@ -122,6 +122,18 @@ class Config:
                 print(f"警告: 评级阈值应按降序排列，当前顺序: {sorted_thresholds}")
                 break
         
+        # 验证默认分数（只有当策略不是 skip 时才需要）
+        strategy = self.config.get("missing_score_strategy", "ask")
+        default_score = self.config.get("default_score")
+        
+        if strategy != "skip" and default_score is None:
+            raise ValueError(
+                "错误: default_score 未配置！\n"
+                f"当前缺失分数策略: {strategy}\n"
+                "请在配置文件中设置 default_score（例如：0 或 60），\n"
+                "或者使用 --missing-strategy skip 跳过缺失维度。"
+            )
+        
         # 验证缺失分数处理策略
         valid_strategies = ["ask", "default", "skip", "average"]
         strategy = self.config.get("missing_score_strategy", "ask")
@@ -146,6 +158,19 @@ class Config:
             评级阈值字典，键为评级，值为最低分数
         """
         return self.config.get("rating_thresholds", {}).copy()
+    
+    def get_rating_order(self) -> list:
+        """
+        获取评级顺序（从高到低）
+        
+        Returns:
+            评级顺序列表，例如 ["S", "A", "B", "C", "D"]
+        """
+        thresholds = self.get_rating_thresholds()
+        sorted_ratings = sorted(thresholds.items(), key=lambda x: x[1], reverse=True)
+        rating_order = [rating for rating, _ in sorted_ratings]
+        rating_order.append(self.get_lowest_rating())
+        return rating_order
     
     def get_lowest_rating(self) -> str:
         """
@@ -174,14 +199,27 @@ class Config:
         """
         return self.config.get("missing_score_strategy", "ask")
     
-    def get_default_score(self) -> float:
+    def set_missing_score_strategy(self, strategy: str) -> None:
+        """
+        设置缺失分数处理策略
+        
+        Args:
+            strategy: 处理策略字符串
+        """
+        valid_strategies = ["ask", "default", "skip", "average"]
+        if strategy in valid_strategies:
+            self.config["missing_score_strategy"] = strategy
+        else:
+            print(f"警告: 未知的缺失分数处理策略: {strategy}，保持不变")
+    
+    def get_default_score(self) -> Optional[float]:
         """
         获取默认分数（当某维度没有评分时使用）
         
         Returns:
-            默认分数
+            默认分数，如果未配置则返回 None
         """
-        return self.config.get("default_score", 0)
+        return self.config.get("default_score")
     
     def get_ignore_file_keywords(self) -> list:
         """

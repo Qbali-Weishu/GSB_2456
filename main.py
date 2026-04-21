@@ -47,7 +47,7 @@ def ask_missing_score_strategy(missing_info: List[Dict[str, Any]]) -> str:
     
     print("请选择处理策略:")
     print("  1. 使用默认分数 (default_score)")
-    print("  2. 跳过缺失维度，按实际维度计算权重")
+    print("  2. 跳过缺失维度，按实际维度计算权重 (权重归一化)")
     print("  3. 全部使用 0 分")
     print("  4. 取消处理")
     print()
@@ -80,7 +80,16 @@ def process_command(args):
     print(f"   维度权重: {config.get_dimensions()}")
     print(f"   评级阈值: {config.get_rating_thresholds()}")
     print(f"   最低评级: {config.get_lowest_rating()}")
-    print(f"   缺失分数策略: {config.get_missing_score_strategy()}")
+    print(f"   评级顺序: {config.get_rating_order()}")
+    print(f"   默认分数: {config.get_default_score()}")
+    print()
+    
+    # 如果命令行指定了 missing-strategy，覆盖配置中的设置
+    if args.missing_strategy:
+        config.set_missing_score_strategy(args.missing_strategy)
+        print(f"   使用命令行指定的缺失分数策略: {args.missing_strategy}")
+    else:
+        print(f"   缺失分数策略: {config.get_missing_score_strategy()}")
     print()
     
     # 2. 解析所有评分表
@@ -247,8 +256,14 @@ def main():
   # 生成模拟评分表
   python main.py generate --output_dir ./test_data --num_files 5 --num_employees 10
   
-  # 处理评分表
+  # 处理评分表（使用默认策略）
   python main.py process --input_dir ./test_data --output_dir ./output --config ./config.json
+  
+  # 处理评分表（指定缺失分数策略，跳过交互式询问）
+  python main.py process --input_dir ./test_data --output_dir ./output --config ./config.json --missing-strategy default
+  
+  # 处理评分表（跳过缺失维度，权重归一化）
+  python main.py process --input_dir ./test_data --output_dir ./output --config ./config.json --missing-strategy skip
   
   # 创建默认配置文件
   python main.py config --output ./config.json
@@ -291,7 +306,7 @@ def main():
 missing_score_strategy 可选值:
   - "ask": 发现缺失分数时询问用户
   - "default": 使用 default_score 作为缺失分数
-  - "skip": 跳过缺失的维度，按实际存在的维度权重计算
+  - "skip": 跳过缺失的维度，按实际存在的维度权重计算（权重归一化）
   - "average": 使用其他维度的平均分作为缺失分数（暂未实现）
         '''
     )
@@ -305,6 +320,11 @@ missing_score_strategy 可选值:
     process_parser.add_argument('--output_dir', default='./output', help='输出目录 (默认: ./output)')
     process_parser.add_argument('--config', default='./config.json', help='配置文件路径 (默认: ./config.json)')
     process_parser.add_argument('--verbose', '-v', action='store_true', help='详细输出模式')
+    process_parser.add_argument(
+        '--missing-strategy', 
+        choices=['ask', 'default', 'skip', 'average'],
+        help='缺失分数处理策略，覆盖配置文件中的设置 (可选: ask, default, skip, average)'
+    )
     process_parser.set_defaults(func=process_command)
     
     # generate 子命令
