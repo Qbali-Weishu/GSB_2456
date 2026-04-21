@@ -16,7 +16,6 @@ class PerformanceCalculator:
         self.dimensions = config.get_dimensions()
         self.rating_thresholds = config.get_rating_thresholds()
         self.lowest_rating = config.get_lowest_rating()
-        self.rating_order = config.get_rating_order()
         self.missing_score_strategy = config.get_missing_score_strategy()
         self.default_score = config.get_default_score()
         
@@ -40,13 +39,43 @@ class PerformanceCalculator:
         Returns:
             加权总分
         """
+        # 收集有效分数和对应的权重
+        valid_scores = []  # 列表，每个元素是 (score, weight)
         missing_dimensions = []
         
-        # 首先检查哪些维度缺失
-        for dim_name in self.dimensions.keys():
+        # 第一步：收集所有有效分数
+        for dim_name, weight in self.dimensions.items():
             score = dimension_scores.get(dim_name)
+            
             if score is None:
                 missing_dimensions.append(dim_name)
+                # 根据策略处理缺失分数
+                if self.missing_score_strategy == "default":
+                    if self.default_score is None:
+                        raise ValueError(
+                            f"缺失分数策略为 'default'，但 default_score 未配置。"
+                            f"员工: {employee_name}, 缺失维度: {dim_name}"
+                        )
+                    valid_scores.append((self.default_score, weight))
+                elif self.missing_score_strategy == "skip":
+                    # 跳过此维度，不加入有效分数列表
+                    continue
+                elif self.missing_score_strategy == "zero":
+                    valid_scores.append((0.0, weight))
+                elif self.missing_score_strategy == "ask":
+                    # 记录缺失信息，使用默认分数（如果配置了）
+                    if self.default_score is not None:
+                        valid_scores.append((self.default_score, weight))
+                    else:
+                        # 如果没有配置默认分数，暂时跳过（后续会询问用户）
+                        continue
+                else:
+                    # 未知策略，使用默认分数
+                    if self.default_score is not None:
+                        valid_scores.append((self.default_score, weight))
+            else:
+                # 分数有效，加入列表
+                valid_scores.append((score, weight))
         
         # 记录缺失分数信息
         if missing_dimensions and employee_name:
@@ -56,74 +85,28 @@ class PerformanceCalculator:
                 '缺失维度': missing_dimensions
             })
         
-        # 根据策略计算总分
-        if self.missing_score_strategy == "skip":
-            return self._calculate_with_skip_strategy(dimension_scores)
-        else:
-            return self._calculate_with_default_strategy(dimension_scores)
-    
-    def _calculate_with_skip_strategy(
-        self, 
-        dimension_scores: Dict[str, Optional[float]]
-    ) -> float:
-        """
-        使用 skip 策略计算加权总分
-        跳过缺失的维度，并将剩余权重重新归一化到 1
-        
-        Args:
-            dimension_scores: 各维度的评分字典
-        
-        Returns:
-            加权总分
-        """
-        total_score = 0.0
-        total_weight = 0.0
-        
-        # 第一遍：计算存在的维度的总权重
-        for dim_name, weight in self.dimensions.items():
-            score = dimension_scores.get(dim_name)
-            if score is not None:
-                total_weight += weight
-        
-        # 如果没有任何有效分数，返回 0
-        if total_weight == 0:
+        # 第二步：计算加权总分（skip 策略需要归一化权重）
+        if not valid_scores:
             return 0.0
         
-        # 第二遍：使用归一化后的权重计算总分
-        for dim_name, weight in self.dimensions.items():
-            score = dimension_scores.get(dim_name)
-            if score is not None:
-                # 归一化权重
+        # 计算总权重
+        total_weight = sum(weight for _, weight in valid_scores)
+        
+        if total_weight <= 0:
+            return 0.0
+        
+        # 如果使用 skip 策略，将权重归一化到 1
+        if self.missing_score_strategy == "skip" and abs(total_weight - 1.0) > 0.001:
+            # 重新归一化权重
+            normalized_total = 0.0
+            for score, weight in valid_scores:
                 normalized_weight = weight / total_weight
-                total_score += score * normalized_weight
-        
-        return total_score
-    
-    def _calculate_with_default_strategy(
-        self, 
-        dimension_scores: Dict[str, Optional[float]]
-    ) -> float:
-        """
-        使用默认策略计算加权总分（使用 default_score 填充缺失分数）
-        
-        Args:
-            dimension_scores: 各维度的评分字典
-        
-        Returns:
-            加权总分
-        """
-        total_score = 0.0
-        
-        for dim_name, weight in self.dimensions.items():
-            score = dimension_scores.get(dim_name)
-            
-            # 如果分数缺失，使用默认分数
-            if score is None:
-                score = self.default_score
-            
-            total_score += score * weight
-        
-        return total_score
+                normalized_total += score * normalized_weight
+            return normalized_total
+        else:
+            # 正常计算加权总分
+            total_score = sum(score * weight for score, weight in valid_scores)
+            return total_score
     
     def determine_rating(self, total_score: float) -> str:
         """
@@ -266,7 +249,21 @@ class PerformanceCalculator:
         Returns:
             评级列表
         """
-        return self.rating_order.copy()
+        # 按分数从高到低排序
+        sorted_ratings = sorted(
+            self.rating_thresholds.items(),
+            key=lambda x: x[1],
+            reverse=True
+        )
+        
+        # 提取评级名称
+        ratings = [rating for rating, _ in sorted_ratings]
+        
+        # 添加最低评级（如果还没有）
+        if self.lowest_rating not in ratings:
+            ratings.append(self.lowest_rating)
+        
+        return ratings
 
 
 def validate_employee_data(employee_data: Dict[str, Any]) -> bool:

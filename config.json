@@ -14,7 +14,7 @@
   "lowest_rating": "D",
   "matching_threshold": 80,
   "missing_score_strategy": "ask",
-  "default_score": 0,
+  "default_score": null,
   "ignore_file_keywords": [
     "真实数据",
     "验证",
