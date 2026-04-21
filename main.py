@@ -4,7 +4,7 @@
 import argparse
 import os
 import sys
-from typing import Dict, Any
+from typing import Dict, Any, List
 
 # 添加当前目录到路径
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -16,6 +16,55 @@ from performance_evaluator.calculator import PerformanceCalculator
 from performance_evaluator.exporter import DataExporter, prepare_export_data
 from performance_evaluator.stats import RatingStatistics, analyze_ratings
 from performance_evaluator.generator import generate_test_data
+
+
+def ask_missing_score_strategy(missing_info: List[Dict[str, Any]]) -> str:
+    """
+    询问用户如何处理缺失的分数
+    
+    Args:
+        missing_info: 缺失分数的员工信息列表
+    
+    Returns:
+        用户选择的策略
+    """
+    print()
+    print("=" * 60)
+    print("发现缺失分数的员工记录")
+    print("=" * 60)
+    print()
+    
+    # 显示缺失分数的员工信息
+    for info in missing_info[:10]:  # 最多显示 10 条
+        print(f"  姓名: {info['姓名']}")
+        print(f"  来源文件: {info['来源文件']}")
+        print(f"  缺失维度: {', '.join(info['缺失维度'])}")
+        print()
+    
+    if len(missing_info) > 10:
+        print(f"  ... 还有 {len(missing_info) - 10} 条记录")
+        print()
+    
+    print("请选择处理策略:")
+    print("  1. 使用默认分数 (default_score)")
+    print("  2. 跳过缺失维度，按实际维度计算权重")
+    print("  3. 全部使用 0 分")
+    print("  4. 取消处理")
+    print()
+    
+    while True:
+        choice = input("请输入选项 (1-4): ").strip()
+        
+        if choice == '1':
+            return 'default'
+        elif choice == '2':
+            return 'skip'
+        elif choice == '3':
+            return 'zero'
+        elif choice == '4':
+            return 'cancel'
+        else:
+            print("无效的选项，请重新输入。")
 
 
 def process_command(args):
@@ -30,6 +79,8 @@ def process_command(args):
     config = Config(args.config)
     print(f"   维度权重: {config.get_dimensions()}")
     print(f"   评级阈值: {config.get_rating_thresholds()}")
+    print(f"   最低评级: {config.get_lowest_rating()}")
+    print(f"   缺失分数策略: {config.get_missing_score_strategy()}")
     print()
     
     # 2. 解析所有评分表
@@ -39,9 +90,13 @@ def process_command(args):
         print(f"错误: 输入目录不存在: {input_dir}")
         return
     
-    all_employees, parsing_results = parse_all_sheets(input_dir)
-    print(f"   共解析到 {len(all_employees)} 条员工记录")
+    all_employees, parsing_results = parse_all_sheets(input_dir, config)
+    print(f"   共解析到 {len(all_employees)} 条有效员工记录")
     print()
+    
+    if len(all_employees) == 0:
+        print("警告: 没有解析到任何有效员工记录！")
+        return
     
     # 3. 姓名模糊匹配和合并
     print("3. 姓名模糊匹配和数据合并...")
@@ -54,7 +109,32 @@ def process_command(args):
     # 4. 计算加权总分和评级
     print("4. 计算加权总分和评级...")
     calculator = PerformanceCalculator(config)
+    
+    # 第一次计算，收集缺失分数信息
     calculated_employees = prepare_export_data(consolidated, calculator)
+    missing_info = calculator.get_missing_scores_info()
+    
+    # 如果有缺失分数，并且策略是 "ask"，询问用户
+    if missing_info and config.get_missing_score_strategy() == 'ask':
+        strategy = ask_missing_score_strategy(missing_info)
+        
+        if strategy == 'cancel':
+            print("用户取消处理。")
+            return
+        
+        # 根据用户选择更新策略
+        if strategy == 'zero':
+            # 修改配置，使用 0 分作为默认分数
+            config.config['default_score'] = 0
+            config.config['missing_score_strategy'] = 'default'
+        else:
+            config.config['missing_score_strategy'] = strategy
+        
+        # 重新计算
+        print(f"\n使用策略: {strategy} 重新计算...")
+        calculator = PerformanceCalculator(config)
+        calculated_employees = prepare_export_data(consolidated, calculator)
+    
     print(f"   已完成 {len(calculated_employees)} 名员工的绩效计算")
     print()
     
@@ -172,6 +252,47 @@ def main():
   
   # 创建默认配置文件
   python main.py config --output ./config.json
+
+配置文件说明:
+{
+  "dimensions": {
+    "工作业绩": 0.4,
+    "工作能力": 0.3,
+    "工作态度": 0.2,
+    "团队协作": 0.1
+  },
+  "rating_thresholds": {
+    "S": 90,
+    "A": 80,
+    "B": 70,
+    "C": 60
+  },
+  "lowest_rating": "D",
+  "matching_threshold": 80,
+  "missing_score_strategy": "ask",
+  "default_score": 0,
+  "ignore_file_keywords": [
+    "真实数据",
+    "验证",
+    "测试",
+    "备份",
+    "~$"
+  ],
+  "dimension_column_mapping": {
+    "工作业绩": ["工作业绩", "业绩", "绩效", "工作绩效"],
+    "工作能力": ["工作能力", "能力", "专业能力", "业务能力"],
+    "工作态度": ["工作态度", "态度", "责任心", "主动性"],
+    "团队协作": ["团队协作", "协作", "团队", "合作"]
+  },
+  "name_column_keywords": ["姓名", "员工姓名", "员工", "名字", "职工姓名", "职工"],
+  "department_column_keywords": ["部门", "所属部门", "单位", "科室", "部门名称"]
+}
+
+missing_score_strategy 可选值:
+  - "ask": 发现缺失分数时询问用户
+  - "default": 使用 default_score 作为缺失分数
+  - "skip": 跳过缺失的维度，按实际存在的维度权重计算
+  - "average": 使用其他维度的平均分作为缺失分数（暂未实现）
         '''
     )
     

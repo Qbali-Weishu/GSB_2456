@@ -17,6 +17,7 @@ class RatingStatistics:
         """
         self.config = config
         self.rating_thresholds = config.get_rating_thresholds()
+        self.lowest_rating = config.get_lowest_rating()
         
         # 按分数从高到低排序评级
         self.sorted_ratings = sorted(
@@ -24,9 +25,9 @@ class RatingStatistics:
             key=lambda x: self.rating_thresholds[x],
             reverse=True
         )
-        # 添加最低评级 D
-        if 'D' not in self.sorted_ratings:
-            self.sorted_ratings.append('D')
+        # 添加最低评级（如果还没有）
+        if self.lowest_rating not in self.sorted_ratings:
+            self.sorted_ratings.append(self.lowest_rating)
     
     def calculate_distribution(self, employees: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
@@ -50,7 +51,7 @@ class RatingStatistics:
             if not dept:
                 dept = '未知部门'
             
-            rating = emp.get('评级', 'D')
+            rating = emp.get('评级', self.lowest_rating)
             
             # 更新部门统计
             distribution[dept]['分布'][rating] += 1

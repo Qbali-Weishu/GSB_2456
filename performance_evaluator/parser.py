@@ -1,40 +1,32 @@
 import pandas as pd
 import os
 from typing import Dict, List, Any, Tuple, Optional
+from .config import Config
 
 
 class RatingSheetParser:
     """评分表解析器，用于读取和解析绩效考核评分表"""
     
-    # 常见的姓名列名关键词
-    NAME_KEYWORDS = ['姓名', '员工姓名', '员工', '名字', '职工姓名', '职工', '姓名_', '员工名']
-    
-    # 常见的部门列名关键词
-    DEPARTMENT_KEYWORDS = ['部门', '所属部门', '单位', '科室', '部门名称']
-    
-    # 常见的评分维度关键词
-    DIMENSION_KEYWORDS = [
-        '工作业绩', '业绩', '绩效', '工作绩效',
-        '工作能力', '能力', '专业能力', '业务能力',
-        '工作态度', '态度', '责任心', '主动性',
-        '团队协作', '协作', '团队', '合作',
-        '创新能力', '创新', '学习能力', '学习',
-        '沟通能力', '沟通', '执行力', '执行'
-    ]
-    
-    def __init__(self, file_path: str):
+    def __init__(self, file_path: str, config: Optional[Config] = None):
         """
         初始化评分表解析器
         
         Args:
             file_path: 评分表文件路径
+            config: 配置对象，如果为 None 则使用默认配置
         """
         self.file_path = file_path
+        self.config = config if config else Config()
         self.df: Optional[pd.DataFrame] = None
         self.name_column: Optional[str] = None
         self.department_column: Optional[str] = None
         self.dimension_columns: Dict[str, str] = {}  # 标准化维度名 -> 实际列名
         self.file_name = os.path.basename(file_path)
+        
+        # 从配置获取关键词
+        self.name_keywords = self.config.get_name_column_keywords()
+        self.department_keywords = self.config.get_department_column_keywords()
+        self.dimension_mapping = self.config.get_dimension_column_mapping()
         
     def parse(self) -> pd.DataFrame:
         """
@@ -69,13 +61,13 @@ class RatingSheetParser:
         columns = self.df.columns.tolist()
         
         # 识别姓名列
-        self.name_column = self._find_column_by_keywords(columns, self.NAME_KEYWORDS)
+        self.name_column = self._find_column_by_keywords(columns, self.name_keywords)
         if not self.name_column:
             # 如果没有找到明确的姓名列，尝试猜测（第一列可能是姓名列）
             self.name_column = columns[0] if columns else None
         
         # 识别部门列
-        self.department_column = self._find_column_by_keywords(columns, self.DEPARTMENT_KEYWORDS)
+        self.department_column = self._find_column_by_keywords(columns, self.department_keywords)
         
         # 识别各维度评分列
         self._identify_dimension_columns(columns)
@@ -113,56 +105,17 @@ class RatingSheetParser:
             col_str = str(col)
             col_lower = col_str.lower()
             
-            # 检查是否是评分维度列
-            for keyword in self.DIMENSION_KEYWORDS:
-                if keyword.lower() in col_lower:
-                    # 标准化维度名
-                    standardized_name = self._standardize_dimension_name(keyword)
-                    self.dimension_columns[standardized_name] = col
+            # 检查是否是评分维度列（使用用户定义的映射）
+            for std_name, variants in self.dimension_mapping.items():
+                for variant in variants:
+                    if variant.lower() in col_lower:
+                        self.dimension_columns[std_name] = col
+                        break
+                if std_name in self.dimension_columns:
                     break
     
-    def _standardize_dimension_name(self, keyword: str) -> str:
-        """
-        标准化维度名
-        
-        Args:
-            keyword: 原始关键词
-        
-        Returns:
-            标准化后的维度名
-        """
-        # 映射到标准维度名
-        standard_mapping = {
-            '工作业绩': '工作业绩',
-            '业绩': '工作业绩',
-            '绩效': '工作业绩',
-            '工作绩效': '工作业绩',
-            '工作能力': '工作能力',
-            '能力': '工作能力',
-            '专业能力': '工作能力',
-            '业务能力': '工作能力',
-            '工作态度': '工作态度',
-            '态度': '工作态度',
-            '责任心': '工作态度',
-            '主动性': '工作态度',
-            '团队协作': '团队协作',
-            '协作': '团队协作',
-            '团队': '团队协作',
-            '合作': '团队协作',
-            '创新能力': '创新能力',
-            '创新': '创新能力',
-            '学习能力': '学习能力',
-            '学习': '学习能力',
-            '沟通能力': '沟通能力',
-            '沟通': '沟通能力',
-            '执行力': '执行力',
-            '执行': '执行力'
-        }
-        
-        return standard_mapping.get(keyword, keyword)
-    
     def _clean_data(self):
-        """清理数据，处理缺失值和异常值"""
+        """清理数据，处理缺失值、异常值和脏数据"""
         if self.df is None:
             return
         
@@ -175,6 +128,42 @@ class RatingSheetParser:
             if actual_name in self.df.columns:
                 # 尝试转换为数值，无法转换的设为 NaN
                 self.df[actual_name] = pd.to_numeric(self.df[actual_name], errors='coerce')
+        
+        # 删除空行和没名字的脏数据
+        self._remove_dirty_data()
+    
+    def _remove_dirty_data(self):
+        """删除空行和没名字的脏数据"""
+        if self.df is None or self.name_column is None:
+            return
+        
+        initial_count = len(self.df)
+        
+        # 定义有效姓名的条件：
+        # 1. 不是空字符串
+        # 2. 不是 "nan" 或 "NaN"
+        # 3. 不是只包含空格
+        def is_valid_name(name):
+            if pd.isna(name):
+                return False
+            name_str = str(name).strip()
+            if not name_str:
+                return False
+            if name_str.lower() == 'nan':
+                return False
+            if name_str.lower() == 'none':
+                return False
+            return True
+        
+        # 过滤掉无效姓名的行
+        self.df = self.df[self.df[self.name_column].apply(is_valid_name)]
+        
+        # 重置索引
+        self.df = self.df.reset_index(drop=True)
+        
+        removed_count = initial_count - len(self.df)
+        if removed_count > 0:
+            print(f"   已删除 {removed_count} 条无效记录（空行或无姓名）")
     
     def get_employees(self) -> List[Dict[str, Any]]:
         """
@@ -227,23 +216,30 @@ class RatingSheetParser:
         }
 
 
-def parse_all_sheets(directory: str) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+def parse_all_sheets(directory: str, config: Optional[Config] = None) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """
     解析目录中的所有评分表文件
     
     Args:
         directory: 包含评分表文件的目录路径
+        config: 配置对象，如果为 None 则使用默认配置
     
     Returns:
         元组，包含：
         - 所有员工数据列表
         - 各文件的识别结果列表
     """
+    if config is None:
+        config = Config()
+    
     all_employees = []
     parsing_results = []
     
     # 支持的文件扩展名
     supported_extensions = ['.xlsx', '.xls', '.csv']
+    
+    # 获取忽略文件的关键词
+    ignore_keywords = config.get_ignore_file_keywords()
     
     # 遍历目录中的所有文件
     for filename in os.listdir(directory):
@@ -253,13 +249,24 @@ def parse_all_sheets(directory: str) -> Tuple[List[Dict[str, Any]], List[Dict[st
         if not os.path.isfile(file_path):
             continue
         
+        # 检查是否应该忽略此文件
+        should_ignore = False
+        for keyword in ignore_keywords:
+            if keyword in filename:
+                should_ignore = True
+                print(f"   忽略文件: {filename} (包含关键词: {keyword})")
+                break
+        
+        if should_ignore:
+            continue
+        
         ext = os.path.splitext(filename)[1].lower()
         if ext not in supported_extensions:
             continue
         
         try:
             # 解析文件
-            parser = RatingSheetParser(file_path)
+            parser = RatingSheetParser(file_path, config)
             parser.parse()
             
             # 获取员工数据

@@ -20,8 +20,26 @@ class Config:
             "B": 70,
             "C": 60
         },
+        "lowest_rating": "D",
         "matching_threshold": 80,
-        "default_score": 0
+        "missing_score_strategy": "ask",
+        "default_score": 0,
+        "ignore_file_keywords": [
+            "真实数据",
+            "验证",
+            "测试",
+            "备份",
+            "~$",
+            "~"
+        ],
+        "dimension_column_mapping": {
+            "工作业绩": ["工作业绩", "业绩", "绩效", "工作绩效"],
+            "工作能力": ["工作能力", "能力", "专业能力", "业务能力"],
+            "工作态度": ["工作态度", "态度", "责任心", "主动性"],
+            "团队协作": ["团队协作", "协作", "团队", "合作"]
+        },
+        "name_column_keywords": ["姓名", "员工姓名", "员工", "名字", "职工姓名", "职工"],
+        "department_column_keywords": ["部门", "所属部门", "单位", "科室", "部门名称"]
     }
     
     def __init__(self, config_path: Optional[str] = None):
@@ -35,8 +53,10 @@ class Config:
         
         if config_path and os.path.exists(config_path):
             self.load_config(config_path)
-        else:
+        elif config_path:
             print(f"未找到配置文件，使用默认配置: {config_path}")
+        else:
+            print("使用默认配置")
     
     def load_config(self, config_path: str) -> None:
         """
@@ -101,6 +121,13 @@ class Config:
             if sorted_thresholds[i][1] >= sorted_thresholds[i-1][1]:
                 print(f"警告: 评级阈值应按降序排列，当前顺序: {sorted_thresholds}")
                 break
+        
+        # 验证缺失分数处理策略
+        valid_strategies = ["ask", "default", "skip", "average"]
+        strategy = self.config.get("missing_score_strategy", "ask")
+        if strategy not in valid_strategies:
+            print(f"警告: 未知的缺失分数处理策略: {strategy}，将使用 'ask'")
+            self.config["missing_score_strategy"] = "ask"
     
     def get_dimensions(self) -> Dict[str, float]:
         """
@@ -120,6 +147,15 @@ class Config:
         """
         return self.config.get("rating_thresholds", {}).copy()
     
+    def get_lowest_rating(self) -> str:
+        """
+        获取最低评级
+        
+        Returns:
+            最低评级字符串
+        """
+        return self.config.get("lowest_rating", "D")
+    
     def get_matching_threshold(self) -> int:
         """
         获取姓名匹配阈值
@@ -129,6 +165,15 @@ class Config:
         """
         return self.config.get("matching_threshold", 80)
     
+    def get_missing_score_strategy(self) -> str:
+        """
+        获取缺失分数处理策略
+        
+        Returns:
+            处理策略字符串
+        """
+        return self.config.get("missing_score_strategy", "ask")
+    
     def get_default_score(self) -> float:
         """
         获取默认分数（当某维度没有评分时使用）
@@ -137,6 +182,42 @@ class Config:
             默认分数
         """
         return self.config.get("default_score", 0)
+    
+    def get_ignore_file_keywords(self) -> list:
+        """
+        获取忽略文件的关键词列表
+        
+        Returns:
+            关键词列表
+        """
+        return self.config.get("ignore_file_keywords", []).copy()
+    
+    def get_dimension_column_mapping(self) -> Dict[str, list]:
+        """
+        获取维度列名映射
+        
+        Returns:
+            维度列名映射字典，键为标准化维度名，值为可能的列名列表
+        """
+        return self.config.get("dimension_column_mapping", {}).copy()
+    
+    def get_name_column_keywords(self) -> list:
+        """
+        获取姓名列名关键词列表
+        
+        Returns:
+            关键词列表
+        """
+        return self.config.get("name_column_keywords", []).copy()
+    
+    def get_department_column_keywords(self) -> list:
+        """
+        获取部门列名关键词列表
+        
+        Returns:
+            关键词列表
+        """
+        return self.config.get("department_column_keywords", []).copy()
     
     def get_config(self) -> Dict[str, Any]:
         """
