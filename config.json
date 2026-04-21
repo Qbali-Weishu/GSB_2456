@@ -1,0 +1,16 @@
+{
+  "dimensions": {
+    "工作业绩": 0.4,
+    "工作能力": 0.3,
+    "工作态度": 0.2,
+    "团队协作": 0.1
+  },
+  "rating_thresholds": {
+    "S": 90,
+    "A": 80,
+    "B": 70,
+    "C": 60
+  },
+  "matching_threshold": 80,
+  "default_score": 0
+}
